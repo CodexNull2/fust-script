@@ -1,63 +1,38 @@
--- FUST STABLE (Crash-resistant version for Xeno)
--- Keep features, lower chance of full client crash
+-- FUST SAFE (No Drawing library - for unstable executors like Xeno)
+-- Uses Highlight + BillboardGui instead
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
 local Camera = workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
 
 local Settings = {
     ESPEnabled = true,
-    BoxESP = true,
-    NameESP = true,
-    DistanceESP = true,
-    HealthESP = true,
-    ArmorESP = true,
-    GunESP = true,
-    TracerESP = false,
     TeamCheck = true,
     ThroughWalls = false,
     MaxDistance = 2000,
 
     AimbotEnabled = true,
-    AimMode = 1,
+    AimMode = 1, -- 1 Hold | 2 Press Lock | 3 Automatic
     AimKey = Enum.UserInputType.MouseButton2,
     AimPart = "Head",
-    FOV = 120,
-    Smoothness = 0.25,
-    InstantLock = false,          -- turned off by default for stability
+    FOV = 130,
+    Smoothness = 0.28,
+    InstantLock = false,
     Prediction = 0.05,
-    NoRecoil = false,             -- turned off by default for stability
-    ShowFOV = true,
 }
 
 local ModeNames = {[1] = "HOLD", [2] = "PRESS LOCK", [3] = "AUTOMATIC"}
 
-local Drawings = {}
+local ESPFolder = Instance.new("Folder")
+ESPFolder.Name = "FustESP"
+ESPFolder.Parent = CoreGui
+
 local Holding = false
 local LockedTarget = nil
 local GuiOpen = true
-local FrameCount = 0
-local TestDummy = nil
-
-local function SafeDrawing(class)
-    local ok, obj = pcall(Drawing.new, class)
-    return ok and obj or nil
-end
-
-local FOVCircle = SafeDrawing("Circle")
-if FOVCircle then
-    FOVCircle.Thickness = 1
-    FOVCircle.NumSides = 48
-    FOVCircle.Radius = Settings.FOV
-    FOVCircle.Filled = false
-    FOVCircle.Visible = false
-    FOVCircle.Color = Color3.fromRGB(0, 200, 255)
-    FOVCircle.Transparency = 0.6
-end
 
 local function IsAlive(p)
     local ok, r = pcall(function()
@@ -78,37 +53,6 @@ local function IsEnemy(p)
     return ok and r
 end
 
-local function W2S(pos)
-    local ok, s, on = pcall(function()
-        return Camera:WorldToViewportPoint(pos)
-    end)
-    if not ok then return Vector2.zero, false, 0 end
-    return Vector2.new(s.X, s.Y), on, s.Z
-end
-
-local function GetTool(p)
-    local ok, n = pcall(function()
-        local c = p.Character
-        if not c then return "None" end
-        local t = c:FindFirstChildOfClass("Tool")
-        return t and t.Name or "None"
-    end)
-    return ok and n or "None"
-end
-
-local function GetArmor(p)
-    local ok, v = pcall(function()
-        local c = p.Character
-        if not c then return 0 end
-        local a = c:FindFirstChild("Armor") or c:FindFirstChild("Armour")
-        if a and (a:IsA("NumberValue") or a:IsA("IntValue")) then
-            return math.floor(a.Value)
-        end
-        return 0
-    end)
-    return ok and v or 0
-end
-
 local function GetClosest()
     local closest, best = nil, Settings.FOV
     local mouse = UserInputService:GetMouseLocation()
@@ -120,10 +64,10 @@ local function GetClosest()
             local part = c:FindFirstChild(Settings.AimPart) or c:FindFirstChild("HumanoidRootPart")
             if not part then continue end
 
-            local sp, on = W2S(part.Position)
-            if on then
-                local d = (Vector2.new(sp.X, sp.Y) - mouse).Magnitude
-                if d < best then
+            local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
+            if onScreen then
+                local dist = (Vector2.new(screen.X, screen.Y) - mouse).Magnitude
+                if dist < best then
                     if not Settings.ThroughWalls then
                         local origin = Camera.CFrame.Position
                         local dir = part.Position - origin
@@ -133,7 +77,7 @@ local function GetClosest()
                         if workspace:Raycast(origin, dir, params) then continue end
                     end
                     closest = p
-                    best = d
+                    best = dist
                 end
             end
         end
@@ -141,160 +85,111 @@ local function GetClosest()
     return closest
 end
 
-local function CreateESP(p)
-    if Drawings[p] then return end
-    local box = SafeDrawing("Square")
-    local name = SafeDrawing("Text")
-    local info = SafeDrawing("Text")
-    local hp = SafeDrawing("Line")
+-- Safe ESP using Highlight + Billboard
+local function CreateESP(player)
+    if not player or player == LocalPlayer then return end
 
-    if not (box and name and info and hp) then return end
+    local highlight = Instance.new("Highlight")
+    highlight.Name = player.Name
+    highlight.FillTransparency = 0.7
+    highlight.OutlineTransparency = 0
+    highlight.FillColor = Color3.fromRGB(255, 60, 60)
+    highlight.OutlineColor = Color3.fromRGB(255, 60, 60)
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Enabled = Settings.ESPEnabled
+    highlight.Parent = ESPFolder
 
-    box.Thickness = 1
-    box.Filled = false
-    box.Visible = false
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = player.Name .. "_Info"
+    billboard.Size = UDim2.new(0, 200, 0, 50)
+    billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = ESPFolder
 
-    name.Size = 14
-    name.Center = true
-    name.Outline = true
-    name.Visible = false
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(1, 0, 0, 20)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Text = player.Name
+    nameLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+    nameLabel.TextStrokeTransparency = 0.3
+    nameLabel.TextSize = 14
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.Parent = billboard
 
-    info.Size = 12
-    info.Center = true
-    info.Outline = true
-    info.Visible = false
+    local infoLabel = Instance.new("TextLabel")
+    infoLabel.Size = UDim2.new(1, 0, 0, 18)
+    infoLabel.Position = UDim2.new(0, 0, 0, 20)
+    infoLabel.BackgroundTransparency = 1
+    infoLabel.Text = ""
+    infoLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+    infoLabel.TextStrokeTransparency = 0.4
+    infoLabel.TextSize = 12
+    infoLabel.Font = Enum.Font.Gotham
+    infoLabel.Parent = billboard
 
-    hp.Thickness = 2
-    hp.Visible = false
+    local connection
+    connection = RunService.RenderStepped:Connect(function()
+        if not player or not player.Parent then
+            highlight:Destroy()
+            billboard:Destroy()
+            connection:Disconnect()
+            return
+        end
 
-    Drawings[p] = {Box = box, Name = name, Info = info, Health = hp}
-end
+        local char = player.Character
+        if not char or not Settings.ESPEnabled or not IsAlive(player) then
+            highlight.Enabled = false
+            billboard.Enabled = false
+            return
+        end
 
-local function RemoveESP(p)
-    local d = Drawings[p]
-    if not d then return end
-    for _, o in pairs(d) do
-        pcall(function() if o then o:Remove() end end)
-    end
-    Drawings[p] = nil
-end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local head = char:FindFirstChild("Head")
 
-local function UpdateESP()
-    for p, d in pairs(Drawings) do
-        pcall(function()
-            if not IsAlive(p) or not Settings.ESPEnabled then
-                d.Box.Visible = false
-                d.Name.Visible = false
-                d.Info.Visible = false
-                d.Health.Visible = false
-                return
-            end
+        if not hrp or not hum then
+            highlight.Enabled = false
+            billboard.Enabled = false
+            return
+        end
 
-            local c = p.Character
-            local hrp = c and c:FindFirstChild("HumanoidRootPart")
-            local hum = c and c:FindFirstChildOfClass("Humanoid")
-            if not hrp or not hum then
-                d.Box.Visible = false
-                return
-            end
+        local dist = (hrp.Position - Camera.CFrame.Position).Magnitude
+        if dist > Settings.MaxDistance then
+            highlight.Enabled = false
+            billboard.Enabled = false
+            return
+        end
 
-            local pos, on, depth = W2S(hrp.Position)
-            if not on or depth > Settings.MaxDistance then
-                d.Box.Visible = false
-                d.Name.Visible = false
-                d.Info.Visible = false
-                d.Health.Visible = false
-                return
-            end
+        highlight.Adornee = char
+        highlight.Enabled = true
 
-            local head = c:FindFirstChild("Head")
-            local headPos = head and W2S(head.Position) or pos
-            local footPos = W2S(hrp.Position - Vector3.new(0, 3, 0))
-            local height = math.abs(headPos.Y - footPos.Y)
-            local width = height / 2
-            local col = IsEnemy(p) and Color3.fromRGB(255, 70, 70) or Color3.fromRGB(70, 220, 120)
+        billboard.Adornee = head or hrp
+        billboard.Enabled = true
 
-            if Settings.BoxESP then
-                d.Box.Size = Vector2.new(width, height)
-                d.Box.Position = Vector2.new(pos.X - width/2, headPos.Y)
-                d.Box.Color = col
-                d.Box.Visible = true
-            else
-                d.Box.Visible = false
-            end
+        local tool = char:FindFirstChildOfClass("Tool")
+        local toolName = tool and tool.Name or ""
+        local hp = math.floor(hum.Health)
 
-            if Settings.NameESP then
-                d.Name.Text = p.Name
-                d.Name.Position = Vector2.new(pos.X, headPos.Y - 16)
-                d.Name.Color = col
-                d.Name.Visible = true
-            else
-                d.Name.Visible = false
-            end
-
-            local lines = {}
-            if Settings.DistanceESP then
-                table.insert(lines, math.floor((hrp.Position - Camera.CFrame.Position).Magnitude) .. "m")
-            end
-            if Settings.ArmorESP then
-                local a = GetArmor(p)
-                if a > 0 then table.insert(lines, "AR " .. a) end
-            end
-            if Settings.GunESP then
-                local g = GetTool(p)
-                if g ~= "None" then table.insert(lines, g) end
-            end
-
-            if #lines > 0 then
-                d.Info.Text = table.concat(lines, " | ")
-                d.Info.Position = Vector2.new(pos.X, footPos.Y + 3)
-                d.Info.Color = col
-                d.Info.Visible = true
-            else
-                d.Info.Visible = false
-            end
-
-            if Settings.HealthESP then
-                local pct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-                local bar = height * pct
-                d.Health.From = Vector2.new(pos.X - width/2 - 5, headPos.Y + height)
-                d.Health.To = Vector2.new(pos.X - width/2 - 5, headPos.Y + height - bar)
-                d.Health.Color = Color3.fromRGB(255*(1-pct), 255*pct, 50)
-                d.Health.Visible = true
-            else
-                d.Health.Visible = false
-            end
-        end)
-    end
-end
-
-local function ShouldAim()
-    if not Settings.AimbotEnabled then return false end
-    if Settings.AimMode == 1 then return Holding end
-    if Settings.AimMode == 2 then return LockedTarget and IsAlive(LockedTarget) end
-    if Settings.AimMode == 3 then return true end
-    return false
+        infoLabel.Text = hp .. " hp   " .. math.floor(dist) .. "m" .. (toolName ~= "" and ("   " .. toolName) or "")
+    end)
 end
 
 local function Aimbot()
-    if not ShouldAim() then
-        if FOVCircle then FOVCircle.Visible = false end
-        return
-    end
+    if not Settings.AimbotEnabled then return end
 
-    if Settings.ShowFOV and FOVCircle then
-        FOVCircle.Position = UserInputService:GetMouseLocation()
-        FOVCircle.Radius = Settings.FOV
-        FOVCircle.Visible = true
-    end
+    local should = false
+    if Settings.AimMode == 1 then should = Holding end
+    if Settings.AimMode == 2 then should = LockedTarget and IsAlive(LockedTarget) end
+    if Settings.AimMode == 3 then should = true end
+    if not should then return end
 
-    local target = (Settings.AimMode == 2 and LockedTarget and IsAlive(LockedTarget)) and LockedTarget or GetClosest()
+    local target = (Settings.AimMode == 2 and LockedTarget) or GetClosest()
     if not target then return end
 
     pcall(function()
-        local c = target.Character
-        if not c then return end
-        local part = c:FindFirstChild(Settings.AimPart) or c:FindFirstChild("HumanoidRootPart")
+        local char = target.Character
+        if not char then return end
+        local part = char:FindFirstChild(Settings.AimPart) or char:FindFirstChild("HumanoidRootPart")
         if not part then return end
 
         local vel = part.AssemblyLinearVelocity or Vector3.zero
@@ -303,226 +198,144 @@ local function Aimbot()
         local mouse = UserInputService:GetMouseLocation()
         local delta = Vector2.new(screen.X - mouse.X, screen.Y - mouse.Y)
 
-        local mult = Settings.InstantLock and 0.9 or Settings.Smoothness
+        local mult = Settings.InstantLock and 0.85 or Settings.Smoothness
         mousemoverel(delta.X * mult, delta.Y * mult)
     end)
 end
 
-local function NoRecoil()
-    if not Settings.NoRecoil then return end
-    pcall(function()
-        local c = LocalPlayer.Character
-        if not c or not c:FindFirstChildOfClass("Tool") then return end
-        local cur = Camera.CFrame
-        local look = cur.LookVector
-        local flat = Vector3.new(look.X, math.clamp(look.Y, -0.75, 0.75), look.Z).Unit
-        Camera.CFrame = cur:Lerp(CFrame.new(cur.Position, cur.Position + flat), 0.25)
+-- Simple GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "FustSafe"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = gethui and gethui() or CoreGui
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 260, 0, 320)
+Main.Position = UDim2.new(0, 40, 0, 100)
+Main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+Main.BorderSizePixel = 0
+Main.Parent = ScreenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = Main
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 30)
+title.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+title.BorderSizePixel = 0
+title.Text = "  FUST SAFE"
+title.TextColor3 = Color3.fromRGB(0, 190, 255)
+title.TextSize = 14
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = Main
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -12, 0, 18)
+status.Position = UDim2.new(0, 8, 0, 34)
+status.BackgroundTransparency = 1
+status.Text = "Aimbot ON  •  HOLD"
+status.TextColor3 = Color3.fromRGB(180, 180, 190)
+status.TextSize = 12
+status.Font = Enum.Font.Gotham
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Parent = Main
+
+local function addToggle(text, y, default, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -16, 0, 26)
+    btn.Position = UDim2.new(0, 8, 0, y)
+    btn.BackgroundColor3 = default and Color3.fromRGB(0, 90, 140) or Color3.fromRGB(28, 28, 34)
+    btn.BorderSizePixel = 0
+    btn.Text = "  " .. text
+    btn.TextColor3 = Color3.fromRGB(230, 230, 230)
+    btn.TextSize = 13
+    btn.Font = Enum.Font.Gotham
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.Parent = Main
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 5)
+    c.Parent = btn
+
+    local state = default
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.BackgroundColor3 = state and Color3.fromRGB(0, 90, 140) or Color3.fromRGB(28, 28, 34)
+        callback(state)
     end)
 end
 
--- Simple GUI (lighter)
-local function CreateGUI()
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "FustStable"
-    gui.ResetOnSpawn = false
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 100
+addToggle("ESP", 60, true, function(v) Settings.ESPEnabled = v end)
+addToggle("Team Check", 90, true, function(v) Settings.TeamCheck = v end)
+addToggle("Through Walls", 120, false, function(v) Settings.ThroughWalls = v end)
+addToggle("Aimbot", 150, true, function(v) Settings.AimbotEnabled = v end)
+addToggle("Instant Lock", 180, false, function(v) Settings.InstantLock = v end)
 
-    pcall(function()
-        if gethui then
-            gui.Parent = gethui()
-        else
-            gui.Parent = CoreGui
-        end
-    end)
-    if not gui.Parent then
-        gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-    end
+local modeBtn = Instance.new("TextButton")
+modeBtn.Size = UDim2.new(1, -16, 0, 26)
+modeBtn.Position = UDim2.new(0, 8, 0, 220)
+modeBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+modeBtn.BorderSizePixel = 0
+modeBtn.Text = "  Cycle Aim Mode"
+modeBtn.TextColor3 = Color3.fromRGB(230, 230, 230)
+modeBtn.TextSize = 13
+modeBtn.Font = Enum.Font.Gotham
+modeBtn.TextXAlignment = Enum.TextXAlignment.Left
+modeBtn.Parent = Main
+local mc = Instance.new("UICorner")
+mc.CornerRadius = UDim.new(0, 5)
+mc.Parent = modeBtn
+modeBtn.MouseButton1Click:Connect(function()
+    Settings.AimMode = Settings.AimMode % 3 + 1
+    LockedTarget = nil
+    status.Text = "Aimbot " .. (Settings.AimbotEnabled and "ON" or "OFF") .. "  •  " .. ModeNames[Settings.AimMode]
+end)
 
-    local Main = Instance.new("Frame")
-    Main.Size = UDim2.new(0, 280, 0, 420)
-    Main.Position = UDim2.new(0, 40, 0, 90)
-    Main.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-    Main.BorderSizePixel = 0
-    Main.Parent = gui
+local foot = Instance.new("TextLabel")
+foot.Size = UDim2.new(1, -12, 0, 16)
+foot.Position = UDim2.new(0, 8, 1, -22)
+foot.BackgroundTransparency = 1
+foot.Text = "Right Shift = Toggle"
+foot.TextColor3 = Color3.fromRGB(100, 100, 110)
+foot.TextSize = 11
+foot.Font = Enum.Font.Gotham
+foot.Parent = Main
 
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 8)
-    corner.Parent = Main
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(0, 170, 255)
-    stroke.Thickness = 1.2
-    stroke.Parent = Main
-
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 32)
-    title.BackgroundColor3 = Color3.fromRGB(9, 9, 13)
-    title.BorderSizePixel = 0
-    title.Text = "  FUST STABLE"
-    title.TextColor3 = Color3.fromRGB(0, 190, 255)
-    title.TextSize = 15
-    title.Font = Enum.Font.GothamBold
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Parent = Main
-
-    local titleCorner = Instance.new("UICorner")
-    titleCorner.CornerRadius = UDim.new(0, 8)
-    titleCorner.Parent = title
-
-    local status = Instance.new("TextLabel")
-    status.Name = "Status"
-    status.Size = UDim2.new(1, -16, 0, 18)
-    status.Position = UDim2.new(0, 8, 0, 36)
-    status.BackgroundTransparency = 1
-    status.Text = "Aimbot ON  •  HOLD"
-    status.TextColor3 = Color3.fromRGB(170, 170, 180)
-    status.TextSize = 12
-    status.Font = Enum.Font.Gotham
-    status.TextXAlignment = Enum.TextXAlignment.Left
-    status.Parent = Main
-
-    local function makeToggle(name, y, default, cb)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -16, 0, 26)
-        btn.Position = UDim2.new(0, 8, 0, y)
-        btn.BackgroundColor3 = default and Color3.fromRGB(0, 90, 140) or Color3.fromRGB(26, 26, 32)
-        btn.BorderSizePixel = 0
-        btn.Text = "  " .. name
-        btn.TextColor3 = Color3.fromRGB(230, 230, 230)
-        btn.TextSize = 13
-        btn.Font = Enum.Font.Gotham
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.Parent = Main
-
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 5)
-        c.Parent = btn
-
-        local state = default
-        btn.MouseButton1Click:Connect(function()
-            state = not state
-            btn.BackgroundColor3 = state and Color3.fromRGB(0, 90, 140) or Color3.fromRGB(26, 26, 32)
-            cb(state)
-        end)
-    end
-
-    local function makeButton(name, y, cb)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -16, 0, 26)
-        btn.Position = UDim2.new(0, 8, 0, y)
-        btn.BackgroundColor3 = Color3.fromRGB(26, 26, 32)
-        btn.BorderSizePixel = 0
-        btn.Text = "  " .. name
-        btn.TextColor3 = Color3.fromRGB(230, 230, 230)
-        btn.TextSize = 13
-        btn.Font = Enum.Font.Gotham
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.Parent = Main
-
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 5)
-        c.Parent = btn
-        btn.MouseButton1Click:Connect(cb)
-    end
-
-    makeToggle("ESP Master", 60, true, function(v) Settings.ESPEnabled = v end)
-    makeToggle("Box", 90, true, function(v) Settings.BoxESP = v end)
-    makeToggle("Name", 120, true, function(v) Settings.NameESP = v end)
-    makeToggle("Health", 150, true, function(v) Settings.HealthESP = v end)
-    makeToggle("Armor + Gun", 180, true, function(v) Settings.ArmorESP = v Settings.GunESP = v end)
-    makeToggle("Team Check", 210, true, function(v) Settings.TeamCheck = v end)
-    makeToggle("Through Walls", 240, false, function(v) Settings.ThroughWalls = v end)
-    makeToggle("Aimbot", 270, true, function(v) Settings.AimbotEnabled = v end)
-    makeToggle("Instant Lock", 300, false, function(v) Settings.InstantLock = v end)
-    makeToggle("No Recoil", 330, false, function(v) Settings.NoRecoil = v end)
-
-    makeButton("Cycle Aim Mode", 365, function()
-        Settings.AimMode = Settings.AimMode % 3 + 1
-        LockedTarget = nil
-    end)
-
-    local foot = Instance.new("TextLabel")
-    foot.Size = UDim2.new(1, -16, 0, 16)
-    foot.Position = UDim2.new(0, 8, 1, -22)
-    foot.BackgroundTransparency = 1
-    foot.Text = "Right Shift = Toggle UI"
-    foot.TextColor3 = Color3.fromRGB(100, 100, 110)
-    foot.TextSize = 11
-    foot.Font = Enum.Font.Gotham
-    foot.Parent = Main
-
-    return Main, status
-end
-
-local MainFrame, StatusLabel = CreateGUI()
-
+-- Input
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
-
     if input.KeyCode == Enum.KeyCode.RightShift then
         GuiOpen = not GuiOpen
-        MainFrame.Visible = GuiOpen
+        Main.Visible = GuiOpen
     end
-
-    if GuiOpen then
-        local step = 16
-        if input.KeyCode == Enum.KeyCode.Left then
-            MainFrame.Position = MainFrame.Position - UDim2.new(0, step, 0, 0)
-        elseif input.KeyCode == Enum.KeyCode.Right then
-            MainFrame.Position = MainFrame.Position + UDim2.new(0, step, 0, 0)
-        elseif input.KeyCode == Enum.KeyCode.Up then
-            MainFrame.Position = MainFrame.Position - UDim2.new(0, 0, 0, step)
-        elseif input.KeyCode == Enum.KeyCode.Down then
-            MainFrame.Position = MainFrame.Position + UDim2.new(0, 0, 0, step)
-        end
-    end
-
     if Settings.AimMode == 1 and input.UserInputType == Settings.AimKey then
         Holding = true
     end
     if Settings.AimMode == 2 and input.UserInputType == Settings.AimKey then
-        if LockedTarget then
-            LockedTarget = nil
-        else
-            LockedTarget = GetClosest()
-        end
+        if LockedTarget then LockedTarget = nil else LockedTarget = GetClosest() end
     end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Settings.AimKey then
-        Holding = false
-    end
+    if input.UserInputType == Settings.AimKey then Holding = false end
 end)
 
+-- Start
 for _, p in ipairs(Players:GetPlayers()) do
     if p ~= LocalPlayer then
         task.spawn(CreateESP, p)
     end
 end
 Players.PlayerAdded:Connect(function(p)
-    task.wait(0.8)
+    task.wait(1)
     CreateESP(p)
 end)
-Players.PlayerRemoving:Connect(RemoveESP)
 
--- Throttled loop (every 2 frames for ESP)
 RunService.RenderStepped:Connect(function()
-    FrameCount = FrameCount + 1
-
-    if FrameCount % 2 == 0 then
-        pcall(UpdateESP)
-    end
-
     pcall(Aimbot)
-    pcall(NoRecoil)
-
-    if StatusLabel then
-        StatusLabel.Text = "Aimbot " .. (Settings.AimbotEnabled and "ON" or "OFF") .. "  •  " .. ModeNames[Settings.AimMode]
-    end
+    status.Text = "Aimbot " .. (Settings.AimbotEnabled and "ON" or "OFF") .. "  •  " .. ModeNames[Settings.AimMode]
 end)
 
-print("[FUST STABLE] loaded - Instant Lock & No Recoil are OFF by default for safety")
-print("Turn them on only after you confirm it doesn't crash")
+print("[FUST SAFE] loaded - no Drawing library")
